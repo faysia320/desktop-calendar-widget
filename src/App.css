@@ -920,9 +920,13 @@ p {
 }
 
 .modal-backdrop {
-  position: absolute;
+  position: fixed;
   inset: 0;
   z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
   background: rgb(0 0 0 / 35%);
 }
 
@@ -1160,14 +1164,15 @@ p {
   .nav-group { margin-right: 0; }
 }
 
-/* 일정 편집 창 */
+/* 위젯 안에서 즉시 여는 일정 편집 모달 */
 
 .editor {
   position: relative;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  height: 100vh;
+  width: min(420px, 100%);
+  max-height: 100%;
   padding: 0 14px 14px;
   overflow-y: auto;
   border-radius: 16px;
@@ -1184,7 +1189,6 @@ p {
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   height: 52px;
-  cursor: move;
 }
 
 .editor-bar h1 {
@@ -1226,8 +1230,7 @@ p {
   border-top: 1px solid var(--hairline);
 }
 
-.editor input:not(.switch),
-.editor select {
+.editor input:not(.switch) {
   border: none;
   border-radius: 7px;
   background: transparent;
@@ -1237,8 +1240,7 @@ p {
   user-select: text;
 }
 
-.editor input:focus-visible,
-.editor select:focus-visible {
+.editor input:focus-visible {
   outline-offset: -2px;
 }
 
@@ -1284,6 +1286,9 @@ p {
 .editor-when {
   display: flex;
   gap: 4px;
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .editor-when input {
@@ -1294,18 +1299,6 @@ p {
 
 .editor-row.invalid input {
   color: var(--error);
-}
-
-.editor-row > select {
-  flex: 0 1 auto;
-  max-width: 260px;
-  height: 30px;
-  padding: 0 4px;
-  text-align: right;
-}
-
-.editor-row > select option {
-  background: var(--sheet-base);
 }
 
 .editor-row > .switch {
@@ -1350,3 +1343,24 @@ p {
 .room-tooltip-attendees .room-participants { display: grid; gap: 3px; }
 .room-participants li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 8px; overflow-wrap: anywhere; }
 .room-participants small { color: var(--muted-solid); font-size: 10px; }
+
+/* All editor menus stay inside the WebView, including on mixed-DPI monitors. */
+.editor-picker { display: flex; align-items: center; min-width: 0; max-width: 260px; }
+.editor-picker-field { background: var(--hover); border-radius: 7px; }
+.editor-picker-field input { width: 104px; min-width: 0; background: transparent; }
+.editor-picker-field:has(input[aria-label$="시각"]) input { width: 54px; }
+.editor-picker-trigger { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-height: 30px; padding: 0 6px; border-radius: 7px; color: var(--text); }
+.editor-picker-trigger > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor-picker-trigger:hover:not(:disabled) { background: var(--hover); }
+.editor-picker-popup { position: fixed; z-index: 60; width: 270px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto; padding: 8px; border: 1px solid var(--hairline); border-radius: 12px; background: var(--sheet-base); box-shadow: var(--popover-shadow); color: var(--text); }
+.editor-picker-month { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.editor-picker-month button { width: 30px; height: 28px; border-radius: 6px; font-size: 22px; }
+.editor-picker-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; text-align: center; }
+.editor-picker-days > span { padding: 4px 0; color: var(--muted); font-size: 11px; }
+.editor-picker-days button { height: 28px; border-radius: 6px; }
+.editor-picker-days .other-month { color: var(--faint); }
+.editor-picker-popup button:hover { background: var(--hover); }
+.editor-picker-days button[aria-pressed="true"], .editor-picker-options [aria-selected="true"] { background: var(--accent-fill); color: white; }
+.editor-picker-today { width: 100%; margin-top: 6px; height: 28px; border-radius: 6px; color: var(--accent); }
+.editor-picker-options { display: flex; flex-direction: column; max-height: min(240px, calc(100vh - 34px)); overflow-y: auto; }
+.editor-picker-options button { flex: none; padding: 7px 10px; text-align: left; border-radius: 6px; overflow-wrap: anywhere; }

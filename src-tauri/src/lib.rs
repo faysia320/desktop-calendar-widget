@@ -14,15 +14,14 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use chrono::NaiveDate;
 use event_cache::{CachedEvents, EventCache};
 use oauth::{CalendarEvent, GoogleCalendar, NewEvent, Provider, ProviderStatus};
 use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
-    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, RunEvent, State, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, State,
+    WebviewWindow, WindowEvent,
 };
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_opener::OpenerExt;
@@ -30,10 +29,6 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 use windows_sys::Win32::Foundation::RECT;
 
 const MAIN_LABEL: &str = "main";
-const EDITOR_LABEL: &str = "event-editor";
-const EDITOR_OPEN_EVENT: &str = "event-editor-open";
-const EDITOR_WIDTH: f64 = 420.0;
-const EDITOR_HEIGHT: f64 = 470.0;
 const ENV_FILE: &str = ".env.local";
 const POSITION_FILE: &str = "window-position.json";
 const EVENT_CACHE_FILE: &str = "event-cache.json";
@@ -689,105 +684,6 @@ async fn delete_google_event(
         .map_err(|error| error.to_string())
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct EditorTarget {
-    calendar_id: String,
-    event_id: String,
-}
-
-// 위젯 가운데에 위젯과 같은 배율로 두되, 위젯이 작아도 모니터 밖으로 나가지 않게 합니다.
-// 배율이 다른 모니터로 옮기면 창 크기도 바뀌므로 먼저 그 모니터로 옮긴 뒤 크기를 정합니다.
-fn place_editor_over_widget(app: &AppHandle, window: &WebviewWindow) -> Option<()> {
-    let widget = app.get_webview_window(MAIN_LABEL)?;
-    let rect = desktop_pin::screen_rect(&widget)?;
-    let area = desktop_pin::work_area(&widget)?;
-    window
-        .set_position(PhysicalPosition::new(area.left, area.top))
-        .ok()?;
-    let zoom = desktop_pin::floating_zoom(window);
-    window.set_zoom(zoom).ok()?;
-    window
-        .set_size(LogicalSize::new(EDITOR_WIDTH * zoom, EDITOR_HEIGHT * zoom))
-        .ok()?;
-    let size = window.outer_size().ok()?;
-    let (width, height) = (size.width as i32, size.height as i32);
-    let x = (rect.left + (rect.right - rect.left - width) / 2)
-        .min(area.right - width)
-        .max(area.left);
-    let y = (rect.top + (rect.bottom - rect.top - height) / 2)
-        .min(area.bottom - height)
-        .max(area.top);
-    window.set_position(PhysicalPosition::new(x, y)).ok()
-}
-
-// 어두워진 위젯을 누르면 다이얼로그를 다시 앞으로 가져옵니다.
-#[tauri::command]
-async fn focus_event_editor(app: AppHandle) -> Result<(), String> {
-    let window = app
-        .get_webview_window(EDITOR_LABEL)
-        .ok_or_else(|| tauri::Error::WindowNotFound.to_string())?;
-    window.unminimize().map_err(|error| error.to_string())?;
-    window.show().map_err(|error| error.to_string())?;
-    window.set_focus().map_err(|error| error.to_string())
-}
-
-// 위젯 창은 키보드 입력을 받지 않으므로 일정 입력은 별도 창에서 받습니다.
-// Windows에서 동기 명령으로 창을 만들면 교착될 수 있어 async로 둡니다.
-#[tauri::command]
-async fn open_event_editor(
-    app: AppHandle,
-    date: String,
-    target: Option<EditorTarget>,
-) -> Result<(), String> {
-    let date = NaiveDate::parse_from_str(&date, "%Y-%m-%d").map_err(|error| error.to_string())?;
-    let mut query = url::form_urlencoded::Serializer::new(String::new());
-    query.append_pair("date", &date.to_string());
-    let title = match &target {
-        Some(target) => {
-            query
-                .append_pair("view", "edit-event")
-                .append_pair("calendarId", &target.calendar_id)
-                .append_pair("eventId", &target.event_id);
-            "일정 편집"
-        }
-        None => {
-            query.append_pair("view", "new-event");
-            "일정 추가"
-        }
-    };
-    let query = query.finish();
-
-    // 다른 일정을 고르면 열려 있는 창의 내용을 그 일정으로 바꿉니다.
-    if let Some(window) = app.get_webview_window(EDITOR_LABEL) {
-        let mut url = window.url().map_err(|error| error.to_string())?;
-        if url.query() != Some(query.as_str()) {
-            url.set_query(Some(&query));
-            window.navigate(url).map_err(|error| error.to_string())?;
-            window.set_title(title).map_err(|error| error.to_string())?;
-        }
-        return window.set_focus().map_err(|error| error.to_string());
-    }
-    let url = format!("index.html?{query}");
-    let window = WebviewWindowBuilder::new(&app, EDITOR_LABEL, WebviewUrl::App(url.into()))
-        .title(title)
-        .inner_size(EDITOR_WIDTH, EDITOR_HEIGHT)
-        .decorations(false)
-        .transparent(true)
-        .shadow(false)
-        .resizable(false)
-        .visible(false)
-        .always_on_top(true)
-        .focused(true)
-        .build()
-        .map_err(|error| error.to_string())?;
-    place_editor_over_widget(&app, &window);
-    window.show().map_err(|error| error.to_string())?;
-    window.set_focus().map_err(|error| error.to_string())?;
-    app.emit(EDITOR_OPEN_EVENT, true)
-        .map_err(|error| error.to_string())
-}
-
 pub fn run(context: tauri::Context<tauri::Wry>) {
     // `tauri dev`는 src-tauri에서 실행되므로 리포지토리 루트의 파일을 읽습니다.
     let _ = dotenvy::from_filename("../.env.local");
@@ -801,12 +697,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .on_window_event(|window, event| {
-            if window.label() == EDITOR_LABEL {
-                if matches!(event, WindowEvent::Destroyed) {
-                    let _ = window.app_handle().emit(EDITOR_OPEN_EVENT, false);
-                }
-                return;
-            }
             if window.label() != MAIN_LABEL {
                 return;
             }
@@ -937,9 +827,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             create_google_event,
             google_event,
             update_google_event,
-            delete_google_event,
-            open_event_editor,
-            focus_event_editor
+            delete_google_event
         ])
         .build(context)
         .expect("error while building tauri application");

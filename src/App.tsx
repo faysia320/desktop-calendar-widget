@@ -19,7 +19,7 @@ import dayGridPlugin from "@fullcalendar/daygrid";
 import interactionPlugin from "@fullcalendar/interaction";
 import koLocale from "@fullcalendar/core/locales/ko";
 import "pretendard/dist/web/variable/pretendardvariable.css";
-import EventEditor from "./EventEditor";
+import EventEditor, { EditTarget } from "./EventEditor";
 import TeamsPanel from "./TeamsPanel";
 import useTransparency from "./useTransparency";
 import CalendarDayEvents from "./CalendarDayEvents";
@@ -623,9 +623,9 @@ function Widget() {
   const [shownMonth, setShownMonth] = useState(now);
   const [menuOpen, setMenuOpen] = useState(false);
   const [connectingProvider, setConnectingProvider] = useState<Provider | null>(null);
-  const [editorOpen, setEditorOpen] = useState(false);
+  const [editor, setEditor] = useState<{ date: string; target?: EditTarget } | null>(null);
+  const closeEditor = useCallback(() => setEditor(null), []);
   const [hoveredEvent, setHoveredEvent] = useState<{ event: CalendarEvent; anchor: DOMRect } | null>(null);
-  const [calendarError, setCalendarError] = useState("");
   const [theme, setTheme] = useTheme();
   const transparencyState = useTransparency();
   const { value: transparency, change: setTransparency } = transparencyState;
@@ -647,13 +647,6 @@ function Widget() {
   }, [today]);
 
   useEffect(() => {
-    const unlisten = listen<boolean>("event-editor-open", (event) => setEditorOpen(event.payload));
-    return () => {
-      unlisten.then((stop) => stop());
-    };
-  }, []);
-
-  useEffect(() => {
     if (!menuOpen) return;
     const closeOnOutsideClick = (event: globalThis.MouseEvent) => {
       if (!(event.target as Element).closest(".menu, .menu-toggle")) setMenuOpen(false);
@@ -670,8 +663,7 @@ function Widget() {
   function openNewEvent(date: string) {
     setHoveredEvent(null);
     if (googleConnected) {
-      setCalendarError("");
-      invoke("open_event_editor", { date }).catch((reason) => setCalendarError(String(reason)));
+      setEditor({ date });
     }
   }
 
@@ -722,10 +714,9 @@ function Widget() {
   function openCalendarEvent(event: CalendarEvent, day: string) {
     setSelectedDay(day);
     if (event.editable && event.calendar_id) {
-      setCalendarError("");
-      invoke("open_event_editor", {
+      setEditor({
         date: event.start.slice(0, 10), target: { calendarId: event.calendar_id, eventId: event.id },
-      }).catch(reason => setCalendarError(String(reason)));
+      });
     }
   }
 
@@ -738,7 +729,7 @@ function Widget() {
   const syncedAtLabel = syncedAt && toMinuteKey(syncedAt).slice(11);
 
   return (
-    <main className={status?.maximized ? "widget maximized" : "widget"}>
+    <main className={status?.maximized ? "widget maximized" : "widget"} inert={!!editor}>
       <div className="sheet">
         <div className="layout">
           <section className="calendar">
@@ -846,31 +837,22 @@ function Widget() {
                 <RoomSchedules names={status.rooms} bookings={roomBookings} day={selectedDay} now={minuteNow} />
               </div>
             )}
-            {calendarError && <p className="error" role="alert">{calendarError}</p>}
             <Notices statuses={statuses} errors={errors} staleSince={staleSince}
               shortcutError={status?.shortcut_error ?? null} onConnect={connect} />
           </section>
 
           <TeamsPanel news={active => <NewsPanel now={now} active={active} />} />
         </div>
-        {hoveredEvent && !editorOpen && <CalendarTooltip {...hoveredEvent} now={minuteNow} />}
-        {editorOpen && <div className="modal-backdrop" onMouseDown={() => invoke("focus_event_editor")} />}
+        {hoveredEvent && !editor && <CalendarTooltip {...hoveredEvent} now={minuteNow} />}
+        {editor && createPortal(<div className="modal-backdrop">
+          <EventEditor date={editor.date} target={editor.target} onClose={closeEditor} />
+        </div>, document.body)}
       </div>
     </main>
   );
 }
 
 function App() {
-  const params = new URLSearchParams(window.location.search);
-  const date = params.get("date") ?? toDayKey(new Date());
-  const view = params.get("view");
-  if (view === "new-event") {
-    return <EventEditor date={date} />;
-  }
-  if (view === "edit-event") {
-    const target = { calendarId: params.get("calendarId") ?? "", eventId: params.get("eventId") ?? "" };
-    return <EventEditor date={date} target={target} />;
-  }
   return <Widget />;
 }
 

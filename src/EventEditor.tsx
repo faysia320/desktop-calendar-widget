@@ -1,13 +1,15 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { EditorCalendarField, EditorDateField, EditorTimeField } from "./EditorPicker";
 import { RemoteEvent, moveEndWithStart, oneHourAfter, previousDay, suggestedStartTime } from "./events";
 
 type GoogleCalendar = { id: string; name: string; primary: boolean };
 
 export type EditTarget = { calendarId: string; eventId: string };
 
-function EventEditor({ date, target }: { date: string; target?: EditTarget }) {
+function EventEditor({ date, target, onClose }: { date: string; target?: EditTarget; onClose: () => void }) {
+  const form = useRef<HTMLFormElement>(null);
+  const pending = useRef(false);
   const [calendars, setCalendars] = useState<GoogleCalendar[]>([]);
   const [calendarId, setCalendarId] = useState(target?.calendarId ?? "");
   const [loaded, setLoaded] = useState(!target);
@@ -21,12 +23,34 @@ function EventEditor({ date, target }: { date: string; target?: EditTarget }) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") getCurrentWindow().close();
+    const previousFocus = document.activeElement as HTMLElement | null;
+    form.current?.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true });
+    // 바탕화면 고정을 유지하며 Teams 입력창과 같은 방식으로 WebView에만 포커스를 줍니다.
+    if (!document.hasFocus()) void invoke("focus_widget_input").catch((reason) => setError(String(reason)));
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.isComposing) {
+        if (form.current?.querySelector("[data-editor-picker-open]")) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!pending.current) onClose();
+      }
+      if (event.key === "Tab") {
+        const controls = [...(form.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), select:not(:disabled)") ?? [])];
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault(); last?.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault(); first?.focus();
+        }
+      }
     };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, []);
+    window.addEventListener("keydown", handleKey, true);
+    return () => {
+      window.removeEventListener("keydown", handleKey, true);
+      previousFocus?.focus({ preventScroll: true });
+    };
+  }, [onClose]);
 
   useEffect(() => {
     invoke<GoogleCalendar[]>("google_calendars").then(
@@ -72,6 +96,14 @@ function EventEditor({ date, target }: { date: string; target?: EditTarget }) {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (pending.current || !calendarId || !loaded || endTooEarly) return;
+    if (!form.current?.checkValidity()) {
+      const invalid = form.current?.querySelector<HTMLInputElement>("input:invalid");
+      setError(invalid?.validationMessage ?? "입력한 내용을 확인하세요.");
+      invalid?.focus({ preventScroll: true });
+      return;
+    }
+    pending.current = true;
     setSaving(true);
     setError("");
     const fields = {
@@ -89,43 +121,47 @@ function EventEditor({ date, target }: { date: string; target?: EditTarget }) {
       } else {
         await invoke("create_google_event", { event: fields });
       }
-      await getCurrentWindow().close();
+      onClose();
     } catch (reason) {
       setError(String(reason));
       setSaving(false);
+      pending.current = false;
     }
   }
 
   // 되돌릴 수 없으므로 버튼을 한 번 더 눌러야 삭제합니다.
   async function deleteEvent() {
+    if (pending.current) return;
     if (!confirmingDelete) {
       setConfirmingDelete(true);
       return;
     }
+    pending.current = true;
     setSaving(true);
     setError("");
     try {
       await invoke("delete_google_event", { ...target });
-      await getCurrentWindow().close();
+      onClose();
     } catch (reason) {
       setError(String(reason));
       setSaving(false);
+      pending.current = false;
       setConfirmingDelete(false);
     }
   }
 
   return (
-    <form className="editor" onSubmit={submit}>
-      <header
-        className="editor-bar"
-        onMouseDown={(event) => {
-          if (event.button === 0 && !(event.target as Element).closest("button")) {
-            getCurrentWindow().startDragging();
-          }
-        }}
-      >
-        <button type="button" className="text-button" onClick={() => getCurrentWindow().close()}>취소</button>
-        <h1>{target ? "일정 편집" : "새 일정"}</h1>
+    <form ref={form} noValidate className="editor" role="dialog" aria-modal="true" aria-labelledby="event-editor-title" onSubmit={submit}
+      onPointerDown={(event) => {
+        const control = (event.target as Element).closest<HTMLElement>("input, select, button");
+        if (control && !document.hasFocus()) {
+          control.focus({ preventScroll: true });
+          void invoke("focus_widget_input").catch((reason) => setError(String(reason)));
+        }
+      }}>
+      <header className="editor-bar">
+        <button type="button" className="text-button" disabled={saving} onClick={onClose}>취소</button>
+        <h1 id="event-editor-title">{target ? "일정 편집" : "새 일정"}</h1>
         <button
           type="submit"
           className="primary"
@@ -142,7 +178,6 @@ function EventEditor({ date, target }: { date: string; target?: EditTarget }) {
           placeholder="제목"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          autoFocus
           required
         />
         <input
@@ -161,67 +196,33 @@ function EventEditor({ date, target }: { date: string; target?: EditTarget }) {
         <div className="editor-row">
           <span>시작</span>
           <div className="editor-when">
-            <input
-              type="date"
-              aria-label="시작일"
-              value={start.day}
-              onChange={(e) => changeStart({ ...start, day: e.target.value })}
-              required
-            />
-            {!allDay && (
-              <input
-                type="time"
-                aria-label="시작 시각"
-                value={start.time}
-                onChange={(e) => changeStart({ ...start, time: e.target.value })}
-                required
-              />
-            )}
+            <EditorDateField label="시작일" value={start.day}
+              onChange={day => changeStart({ ...start, day })} />
+            {!allDay && <EditorTimeField label="시작 시각" value={start.time}
+              onChange={time => changeStart({ ...start, time })} />}
           </div>
         </div>
         <div className={endTooEarly ? "editor-row invalid" : "editor-row"}>
           <span>종료</span>
           <div className="editor-when">
-            <input
-              type="date"
-              aria-label="종료일"
-              value={end.day}
-              onChange={(e) => setEnd({ ...end, day: e.target.value })}
-              required
-            />
-            {!allDay && (
-              <input
-                type="time"
-                aria-label="종료 시각"
-                value={end.time}
-                onChange={(e) => setEnd({ ...end, time: e.target.value })}
-                required
-              />
-            )}
+            <EditorDateField label="종료일" value={end.day}
+              onChange={day => setEnd({ ...end, day })} />
+            {!allDay && <EditorTimeField label="종료 시각" value={end.time}
+              onChange={time => setEnd({ ...end, time })} />}
           </div>
         </div>
       </div>
       {endTooEarly && <p className="error editor-hint">종료는 시작보다 늦어야 합니다.</p>}
 
       <div className="editor-group">
-        <label className="editor-row">
+        <div className="editor-row">
           <span>캘린더</span>
-          <select
-            value={calendarId}
-            disabled={!!target}
-            onChange={(e) => setCalendarId(e.target.value)}
-            required
-          >
-            {calendars.map((calendar) => (
-              <option key={calendar.id} value={calendar.id}>
-                {calendar.name}
-              </option>
-            ))}
-          </select>
-        </label>
+          <EditorCalendarField value={calendarId} options={calendars} disabled={!!target}
+            onChange={setCalendarId} />
+        </div>
       </div>
 
-      {error && <p className="error editor-hint">{error}</p>}
+      {error && <p className="error editor-hint" role="alert">{error}</p>}
 
       {target && (
         <div className="editor-group">
