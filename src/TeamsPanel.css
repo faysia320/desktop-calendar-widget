@@ -60,6 +60,9 @@
 .teams-message-body a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; overflow-wrap: anywhere; }
 .teams-message-body a:hover { text-decoration-thickness: 2px; }
 .teams-message-bubble { padding: 11px 13px; border-radius: 3px 10px 10px 10px; background: color-mix(in srgb, var(--sheet-base) 88%, var(--text) 5%); text-shadow: none; }
+.teams-message:has(+ .teams-message.continued) { padding-bottom: 2px; }
+.teams-message.continued { padding-top: 2px; }
+.teams-avatar-spacer { flex: none; width: 27px; }
 .teams-message.mine { justify-content: flex-end; }
 .teams-message.mine .teams-message-content { flex: 0 1 auto; display: flex; flex-direction: column; align-items: flex-end; max-width: 85%; }
 .teams-message.mine .teams-message-bubble { border-radius: 10px 3px 10px 10px; background: color-mix(in srgb, var(--accent-fill) 22%, var(--sheet-base)); }

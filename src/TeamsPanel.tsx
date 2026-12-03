@@ -30,6 +30,8 @@ const REACTION_CHOICES = [
   ["🙏", "감사"], ["✅", "확인"], ["👀", "확인 중"], ["🔥", "최고"],
 ];
 const QUICK_REACTIONS = 6;
+// 같은 사람의 메시지를 한 묶음으로 보이는 최대 간격
+const GROUP_WINDOW_MS = 5 * 60_000;
 
 function messageText(message: TeamsMessage) {
   if (message.deleted) return "삭제된 메시지입니다.";
@@ -411,11 +413,20 @@ function Conversation({ channel, draft, onDraftChange, onReconnect, onBack, focu
         {!parent && loadMore}
         {!loaded && loading && <p className="teams-placeholder">대화를 불러오는 중…</p>}
         {loaded && messages.length === 0 && <p className="teams-placeholder">{parent ? "아직 답글이 없습니다." : "아직 대화가 없습니다."}</p>}
-        {messages.map((message) => <Fragment key={message.id}>
-          {!parent && lastRead?.divider === message.id && <div className="teams-read-divider" role="separator" aria-label="마지막으로 읽은 곳">
+        {messages.map((message, index) => {
+          const divider = !parent && lastRead?.divider === message.id;
+          const previous = messages[index - 1];
+          // 채팅과 댓글에서는 같은 사람이 잇달아 보낸 메시지의 이름·아바타를 한 번만 보인다.
+          // 채널 게시물은 하나하나가 댓글 스레드라 묶지 않는다.
+          const continued = Boolean(previous) && !divider && (Boolean(parent) || Boolean(channel.chatId))
+            && previous.mine === message.mine && previous.author === message.author
+            && Date.parse(message.created_at) - Date.parse(previous.created_at) < GROUP_WINDOW_MS;
+          return <Fragment key={message.id}>
+          {divider && <div className="teams-read-divider" role="separator" aria-label="마지막으로 읽은 곳">
             <span>마지막으로 읽은 곳</span></div>}
-          <article className={message.mine ? "teams-message mine" : "teams-message"} data-message-id={message.id}>
-          {!message.mine && <div className="teams-avatar" aria-hidden="true">{message.author.slice(0, 1)}</div>}
+          <article className={`teams-message${message.mine ? " mine" : ""}${continued ? " continued" : ""}`} data-message-id={message.id}>
+          {!message.mine && (continued ? <div className="teams-avatar-spacer" aria-hidden="true" />
+            : <div className="teams-avatar" aria-hidden="true">{message.author.slice(0, 1)}</div>)}
           <div className="teams-message-content">
             {!message.deleted && <div className="teams-message-actions" role="group" aria-label="반응 추가">
               {REACTION_CHOICES.slice(0, QUICK_REACTIONS).map(([emoji, label]) => {
@@ -427,7 +438,7 @@ function Conversation({ channel, draft, onDraftChange, onReconnect, onBack, focu
                 aria-expanded={reactionPicker === message.id} disabled={reacting !== null}
                 onClick={() => setReactionPicker((current) => current === message.id ? null : message.id)}>⋯</button>
             </div>}
-            <header>{!message.mine && <strong>{message.author}</strong>}<time dateTime={message.created_at}>{messageTime(message.created_at)}</time></header>
+            {!continued && <header>{!message.mine && <strong>{message.author}</strong>}<time dateTime={message.created_at}>{messageTime(message.created_at)}</time></header>}
             <div className="teams-message-bubble">
             {!message.deleted && message.subject && <h3>{message.subject}</h3>}
             {!message.deleted && message.quotes?.map((quote, index) => <blockquote key={index} className="teams-quote">
@@ -463,7 +474,8 @@ function Conversation({ channel, draft, onDraftChange, onReconnect, onBack, focu
               {lastRead && (message.reply_activity ?? 0) > lastRead.mark && Date.parse(message.created_at) <= lastRead.mark && !openedThreads.has(message.id) && <span className="teams-new-replies">새 댓글</span>}
             </button>}
           </div>
-        </article></Fragment>)}
+        </article></Fragment>;
+        })}
         {parent && loadMore}
         </div>
       </div>
